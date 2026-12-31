@@ -42,7 +42,7 @@ jobs:
         run: |
           bash ./tools/shell/actions/detect-changes.sh \
             --pattern '^tb/.*$' \
-            --compare-with origin/${{ github.base_ref }}
+            --compare-with HEAD~1
           if [[ -f "$GITHUB_OUTPUT" ]] && grep -q "changed_files" "$GITHUB_OUTPUT"; then
             echo "change=true" >> $GITHUB_OUTPUT
           else
