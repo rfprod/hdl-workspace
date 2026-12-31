@@ -1,0 +1,20 @@
+# For more information see:
+# - https://docs.github.com/en/actions/creating-actions/creating-a-composite-action
+# - https://docs.github.com/en/actions/creating-actions/metadata-syntax-for-github-actions#outputsoutput_id
+
+# The action can be referenced in workflows like:
+# - rfprod/hdl-workspace/.github/actions/setup-environment@main
+# ./.github/actions/setup-environment
+
+name: setup-environment
+description: Install dependencies
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Environment
+      id: setup-environment
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y iverilog make

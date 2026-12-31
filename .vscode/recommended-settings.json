@@ -1,0 +1,4 @@
+{
+  "files.hotExit": "onExit",
+  "shellformat.path": "/usr/bin/shfmt"
+}
