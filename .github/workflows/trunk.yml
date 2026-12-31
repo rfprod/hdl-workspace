@@ -1,0 +1,75 @@
+name: trunk
+
+on:
+  push:
+    branches: [main]
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+env:
+  HISTFILE: ""
+
+concurrency:
+  group: ${{ github.ref_name }}.${{ github.sha }}.trunk
+  cancel-in-progress: true
+
+jobs:
+  trunk:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Source changed
+        id: src-changed
+        run: |
+          bash ./tools/shell/actions/detect-changes.sh \
+            --pattern '^src/.*$' \
+            --compare-with HEAD~1
+          if [[ -f "$GITHUB_OUTPUT" ]] && grep -q "changed_files" "$GITHUB_OUTPUT"; then
+            echo "change=true" >> $GITHUB_OUTPUT
+          else
+            echo "change=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Test Bench changed
+        id: test-changed
+        run: |
+          bash ./tools/shell/actions/detect-changes.sh \
+            --pattern '^tb/.*$' \
+            --compare-with origin/${{ github.base_ref }}
+          if [[ -f "$GITHUB_OUTPUT" ]] && grep -q "changed_files" "$GITHUB_OUTPUT"; then
+            echo "change=true" >> $GITHUB_OUTPUT
+          else
+            echo "change=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Shell tools changed
+        id: shelltools-changed
+        run: |
+          bash ./tools/shell/actions/detect-changes.sh \
+            --pattern '^tools/shell/.*$' \
+            --compare-with HEAD~1
+          if [[ -f "$GITHUB_OUTPUT" ]] && grep -q "changed_files" "$GITHUB_OUTPUT"; then
+            echo "change=true" >> $GITHUB_OUTPUT
+          else
+            echo "change=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Setup environment
+        uses: ./.github/actions/setup-environment
+
+      - name: Lint shell
+        if: steps.shelltools-changed.outputs.change == 'true'
+        run: |
+          sudo apt-get install -y shellcheck
+          find ./tools -type f -name '*.sh' -print0 | xargs -0 -r shellcheck
+
+      - name: Run simulation
+        if: ${{ steps.src-changed.outputs.change == 'true' || steps.test-changed.outputs.change == 'true' }}
+        run: make sim
