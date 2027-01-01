@@ -82,6 +82,14 @@ jobs:
           sudo apt-get install -y shellcheck
           find ./tools -type f -name '*.sh' -print0 | xargs -0 -r shellcheck
 
-      - name: Run simulation
+      - name: Lint RTL
         if: ${{ steps.src-changed.outputs.change == 'true' || steps.test-changed.outputs.change == 'true' }}
-        run: make sim
+        run: make lint
+
+      - name: Simulate and check results
+        if: ${{ steps.src-changed.outputs.change == 'true' || steps.test-changed.outputs.change == 'true' }}
+        run: make test
+
+      - name: Synthesize
+        if: ${{ steps.src-changed.outputs.change == 'true' || steps.test-changed.outputs.change == 'true' }}
+        run: make synth
