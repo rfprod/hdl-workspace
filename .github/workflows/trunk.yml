@@ -16,8 +16,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  trunk:
+  test-build:
     runs-on: ubuntu-24.04
+
+    outputs:
+      release: ${{ steps.src-changed.outputs.change == 'true' }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      artifact_version: ${{ steps.version.outputs.artifact_version }}
+      version: ${{ steps.version.outputs.version }}
+      build_number: ${{ steps.version.outputs.build_number }}
 
     steps:
       - name: Checkout sources
@@ -70,6 +77,108 @@ jobs:
           sudo apt-get install -y shellcheck
           find ./tools -type f -name '*.sh' -print0 | xargs -0 -r shellcheck
 
-      - name: Run simulation
+      - name: Lint RTL
         if: ${{ steps.src-changed.outputs.change == 'true' || steps.test-changed.outputs.change == 'true' }}
-        run: make sim
+        run: make lint
+
+      - name: Simulate and check results
+        if: ${{ steps.src-changed.outputs.change == 'true' || steps.test-changed.outputs.change == 'true' }}
+        run: make test
+
+      - name: Synthesize
+        if: ${{ steps.src-changed.outputs.change == 'true' || steps.test-changed.outputs.change == 'true' }}
+        run: make synth
+
+      - name: Determine version
+        if: ${{ steps.src-changed.outputs.change == 'true' }}
+        id: version
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version in VERSION file: '$VERSION'"
+            exit 1
+          fi
+
+          BUILD_NUMBER="$(date +%s)"
+
+          RELEASE_TAG="v${VERSION}+${BUILD_NUMBER}"
+          ARTIFACT_VERSION="${VERSION}-build-${BUILD_NUMBER}"
+
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "build_number=${BUILD_NUMBER}" >> $GITHUB_OUTPUT
+          echo "release_tag=${RELEASE_TAG}" >> $GITHUB_OUTPUT
+          echo "artifact_version=${ARTIFACT_VERSION}" >> $GITHUB_OUTPUT
+          echo "📦 Version: ${VERSION}, Build: ${BUILD_NUMBER}, Tag: ${RELEASE_TAG}"
+
+      - name: Upload simulation results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sim-results-${{ steps.version.outputs.artifact_version }}
+          path: ./build/
+          retention-days: 1
+
+  release:
+    needs: test-build
+    if: needs.test-build.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: sim-results-${{ needs.test-build.outputs.artifact_version }}
+          path: ./build/
+
+      - name: Get build timestamp
+        id: timestamp
+        run: echo "time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> $GITHUB_OUTPUT
+
+      - name: Package release archives
+        env:
+          ARTIFACT_VERSION: ${{ needs.test-build.outputs.artifact_version }}
+        run: |
+          mkdir -p ./netlists
+          cp ./build/*_synth.v ./netlists/
+          tar -czf "release-${ARTIFACT_VERSION}.tar.gz" -C netlists .
+          (cd netlists && zip -qr "../release-${ARTIFACT_VERSION}.zip" .)
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.test-build.outputs.release_tag }}
+          name: Release ${{ needs.test-build.outputs.artifact_version }}
+          body: |
+            ## Release ${{ needs.test-build.outputs.version }} (Build ${{ needs.test-build.outputs.build_number }})
+
+            **Full Version**: `${{ needs.test-build.outputs.release_tag }}`
+            **Commit**: `${{ github.sha }}`
+            **Branch**: `${{ github.ref_name }}`
+            **Build Time**: ${{ steps.timestamp.outputs.time }}
+
+            ### Build Artifacts
+            - `release-${{ needs.test-build.outputs.artifact_version }}.tar.gz`
+            - `release-${{ needs.test-build.outputs.artifact_version }}.zip`
+
+            ### Changes
+            - Source files updated
+            - All tests passing
+            - Release artifacts generated
+
+          files: |
+            release-*.tar.gz
+            release-*.zip
+          draft: false
+          prerelease: false
+
+      - name: Notify deployment success
+        run: |
+          echo "✅ Release built and deployed successfully"
+          echo "📦 Version: ${{ needs.test-build.outputs.version }}"
+          echo "🏗️ Build Number: ${{ needs.test-build.outputs.build_number }}"
+          echo "🏷️ Release Tag: ${{ needs.test-build.outputs.release_tag }}"
+          echo "📁 Artifact: release-${{ needs.test-build.outputs.artifact_version }}.{tar.gz,zip}"
